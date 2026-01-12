@@ -1,0 +1,1449 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI+水利小流域山洪监测预警智能体</title>
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 ECharts -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/echarts/5.4.3/echarts.min.js"></script>
+    <!-- 引入 Font Awesome 图标 -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <style>
+        /* --- 核心配色变量 --- */
+        :root {
+            --primary-cyan: #00f2ff;
+            --secondary-blue: #0066ff;
+            --warning-orange: #ff8c00;
+            --danger-red: #ff3333;
+            --bg-dark: #05080a;
+            --panel-bg: rgba(6, 11, 25, 0.65);
+            --grid-color: rgba(0, 242, 255, 0.15);
+        }
+
+        body {
+            background-color: var(--bg-dark);
+            color: #e0e0e0;
+            font-family: 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+            overflow: hidden;
+            /* 防止大屏滚动 */
+            height: 100vh;
+            width: 100vw;
+        }
+
+        /* --- 动态背景网格 (Cyber Grid) --- */
+        .cyber-grid-bg {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background:
+                linear-gradient(rgba(0, 242, 255, 0.03) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(0, 242, 255, 0.03) 1px, transparent 1px);
+            background-size: 40px 40px;
+            z-index: -2;
+            transform: perspective(1000px) rotateX(20deg) scale(1.5);
+            transform-origin: top center;
+            animation: gridMove 20s linear infinite;
+        }
+
+        @keyframes gridMove {
+            0% {
+                background-position: 0 0;
+            }
+
+            100% {
+                background-position: 0 40px;
+            }
+        }
+
+        /* --- 玻璃拟态面板 --- */
+        .glass-panel {
+            background: var(--panel-bg);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(0, 242, 255, 0.2);
+            box-shadow: 0 0 15px rgba(0, 242, 255, 0.05);
+            position: relative;
+            overflow: hidden;
+        }
+
+        /* --- 装饰性边角 (Tech Corners) --- */
+        .tech-corner::before,
+        .tech-corner::after {
+            content: '';
+            position: absolute;
+            width: 10px;
+            height: 10px;
+            border-color: var(--primary-cyan);
+            border-style: solid;
+            transition: all 0.3s;
+        }
+
+        .tech-corner::before {
+            top: 0;
+            left: 0;
+            border-width: 2px 0 0 2px;
+        }
+
+        .tech-corner::after {
+            bottom: 0;
+            right: 0;
+            border-width: 0 2px 2px 0;
+        }
+
+        /* 悬停发光 */
+        .glass-panel:hover {
+            border-color: rgba(0, 242, 255, 0.5);
+            box-shadow: 0 0 20px rgba(0, 242, 255, 0.2);
+        }
+
+        /* --- 扫描线动画 --- */
+        .scan-line {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 100%;
+            background: linear-gradient(to bottom, transparent, rgba(0, 242, 255, 0.1), transparent);
+            transform: translateY(-100%);
+            animation: scan 4s ease-in-out infinite;
+            pointer-events: none;
+        }
+
+        @keyframes scan {
+            0% {
+                transform: translateY(-100%);
+            }
+
+            100% {
+                transform: translateY(100%);
+            }
+        }
+
+        /* --- 霓虹文字 --- */
+        .neon-text {
+            text-shadow: 0 0 5px var(--primary-cyan), 0 0 10px var(--primary-cyan);
+        }
+
+        .neon-warning {
+            text-shadow: 0 0 5px var(--warning-orange), 0 0 10px var(--warning-orange);
+        }
+
+        /* --- 呼吸灯点 --- */
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            display: inline-block;
+        }
+
+        .status-dot.active {
+            background: #00ff00;
+            box-shadow: 0 0 8px #00ff00;
+            animation: blink 1s infinite;
+        }
+
+        .status-dot.warning {
+            background: var(--warning-orange);
+            box-shadow: 0 0 8px var(--warning-orange);
+            animation: blink 0.5s infinite;
+        }
+
+        @keyframes blink {
+
+            0%,
+            100% {
+                opacity: 1;
+            }
+
+            50% {
+                opacity: 0.4;
+            }
+        }
+
+        /* --- 滚动条隐藏 --- */
+        ::-webkit-scrollbar {
+            width: 4px;
+        }
+
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+
+        ::-webkit-scrollbar-thumb {
+            background: rgba(0, 242, 255, 0.3);
+            border-radius: 2px;
+        }
+
+        /* --- 真实 3D 等轴测河道剖面 --- */
+        .river-bg,
+        .river-flood-bg {
+            position: absolute;
+            inset: 0;
+            background-size: contain;
+            background-repeat: no-repeat;
+            background-position: center;
+            transform: scale(1.05);
+            transition: opacity 2s ease-in-out;
+        }
+
+        .river-bg {
+            background-image: url('assets/3d_river_isometric.png');
+            filter: saturate(1.1) contrast(1.1);
+            z-index: 40;
+        }
+
+        .river-flood-bg {
+            background-image: url('assets/3d_river_flooded.png');
+            opacity: 0;
+            z-index: 41;
+            filter: saturate(1.3) contrast(1.2) brightness(1.2);
+            mix-blend-mode: screen;
+            /* 关键：使发光水体叠加在原图之上 */
+            mask-image: radial-gradient(circle at 50% 60%, black 0%, transparent 0%);
+            mask-size: 100% 100%;
+            -webkit-mask-image: radial-gradient(circle at 50% 60%, black 0%, transparent 0%);
+            -webkit-mask-size: 100% 100%;
+            transition: opacity 1s ease-in, -webkit-mask-image 3s ease-out;
+        }
+
+        /* 传感器发光点 */
+        .sensor-marker {
+            position: absolute;
+            cursor: pointer;
+            z-index: 60;
+            transition: all 0.3s;
+        }
+
+        .sensor-marker .dot {
+            width: 12px;
+            height: 12px;
+            background: var(--primary-cyan);
+            border-radius: 50%;
+            box-shadow: 0 0 15px var(--primary-cyan);
+            animation: pulse-ring 2s infinite;
+        }
+
+        .sensor-marker .label {
+            position: absolute;
+            top: -25px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0, 0, 0, 0.8);
+            border: 1px solid var(--primary-cyan);
+            padding: 2px 6px;
+            border-radius: 4px;
+            white-space: nowrap;
+            font-size: 10px;
+            color: var(--primary-cyan);
+            opacity: 0;
+            transition: opacity 0.3s;
+            pointer-events: none;
+        }
+
+        .sensor-marker:hover .label {
+            opacity: 1;
+        }
+
+        @keyframes pulse-ring {
+            0% {
+                transform: scale(0.8);
+                box-shadow: 0 0 0 0 rgba(0, 242, 255, 0.7);
+            }
+
+            70% {
+                transform: scale(1.2);
+                box-shadow: 0 0 0 10px rgba(0, 242, 255, 0);
+            }
+
+            100% {
+                transform: scale(0.8);
+                box-shadow: 0 0 0 0 rgba(0, 242, 255, 0);
+            }
+        }
+
+        /* 受灾范围高亮 */
+        .flood-range-overlay {
+            position: absolute;
+            inset: 0;
+            background: radial-gradient(circle at 50% 60%, rgba(255, 51, 51, 0.3) 0%, transparent 60%);
+            mix-blend-mode: color-dodge;
+            opacity: 0;
+            transition: opacity 1s ease-in-out;
+            pointer-events: none;
+            z-index: 45;
+        }
+
+        .flood-range-overlay.active {
+            opacity: 1;
+            animation: flood-warning 2s infinite;
+        }
+
+        /* --- 移动端信号波纹 --- */
+        .signal-wave {
+            position: absolute;
+            pointer-events: none;
+            width: 40px;
+            height: 40px;
+            background: radial-gradient(circle, #00f2ff 0%, transparent 70%);
+            border-radius: 50%;
+            z-index: 100;
+            box-shadow: 0 0 20px #00f2ff;
+            opacity: 0;
+        }
+
+        @keyframes signalTravel {
+            0% {
+                transform: scale(0.5);
+                opacity: 1;
+                left: var(--start-x);
+                top: var(--start-y);
+            }
+
+            50% {
+                transform: scale(3);
+                opacity: 0.6;
+            }
+
+            100% {
+                transform: scale(1);
+                opacity: 0;
+                left: var(--end-x);
+                top: var(--end-y);
+            }
+        }
+
+        .phone-mockup {
+            width: 180px;
+            height: 320px;
+            background: rgba(10, 20, 30, 0.9);
+            border: 4px solid #1a2a3a;
+            border-radius: 24px;
+            position: fixed;
+            bottom: 40px;
+            right: 40px;
+            z-index: 1000;
+            box-shadow: 0 0 40px rgba(0, 0, 0, 0.8), inset 0 0 20px rgba(0, 242, 255, 0.1);
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            transform: translateY(150%);
+            transition: transform 0.8s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+
+        .phone-mockup.active {
+            transform: translateY(0);
+        }
+
+        .phone-header {
+            height: 20px;
+            background: #1a2a3a;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .phone-notch {
+            width: 60px;
+            height: 12px;
+            background: #000;
+            border-bottom-left-radius: 8px;
+            border-bottom-right-radius: 8px;
+        }
+
+        .phone-content {
+            flex: 1;
+            padding: 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            position: relative;
+        }
+
+        .app-notification {
+            background: linear-gradient(135deg, #1e293b, #0f172a);
+            border: 1px solid #334155;
+            border-radius: 12px;
+            padding: 10px;
+            animation: slideDown 0.5s ease-out;
+        }
+
+        @keyframes slideDown {
+            from {
+                transform: translateY(-20px);
+                opacity: 0;
+            }
+
+            to {
+                transform: translateY(0);
+                opacity: 1;
+            }
+        }
+
+        /* --- 移动端信号波纹 --- */
+        .signal-wave {
+            position: absolute;
+            pointer-events: none;
+            width: 40px;
+            height: 40px;
+            background: radial-gradient(circle, #00f2ff 0%, transparent 70%);
+            border-radius: 50%;
+            z-index: 100;
+            box-shadow: 0 0 20px #00f2ff;
+            opacity: 0;
+        }
+
+        @keyframes signalTravel {
+            0% {
+                transform: scale(0.5);
+                opacity: 1;
+                left: var(--start-x);
+                top: var(--start-y);
+            }
+
+            50% {
+                transform: scale(3);
+                opacity: 0.6;
+            }
+
+            100% {
+                transform: scale(1);
+                opacity: 0;
+                left: var(--end-x);
+                top: var(--end-y);
+            }
+        }
+
+        .phone-mockup {
+            width: 180px;
+            height: 320px;
+            background: rgba(10, 20, 30, 0.9);
+            border: 4px solid #1a2a3a;
+            border-radius: 24px;
+            position: fixed;
+            bottom: 40px;
+            right: 40px;
+            z-index: 1000;
+            box-shadow: 0 0 40px rgba(0, 0, 0, 0.8), inset 0 0 20px rgba(0, 242, 255, 0.1);
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            transform: translateY(150%);
+            transition: transform 0.8s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+
+        .phone-mockup.active {
+            transform: translateY(0);
+        }
+
+        .phone-header {
+            height: 20px;
+            background: #1a2a3a;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .phone-notch {
+            width: 60px;
+            height: 12px;
+            background: #000;
+            border-bottom-left-radius: 8px;
+            border-bottom-right-radius: 8px;
+        }
+
+        .phone-content {
+            flex: 1;
+            padding: 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            position: relative;
+        }
+
+        .app-notification {
+            background: linear-gradient(135deg, #1e293b, #0f172a);
+            border: 1px solid #334155;
+            border-radius: 12px;
+            padding: 10px;
+            animation: slideDown 0.5s ease-out;
+        }
+
+        @keyframes slideDown {
+            from {
+                transform: translateY(-20px);
+                opacity: 0;
+            }
+
+            to {
+                transform: translateY(0);
+                opacity: 1;
+            }
+        }
+
+        @keyframes flood-warning {
+
+            0%,
+            100% {
+                background: radial-gradient(circle at 50% 60%, rgba(255, 51, 51, 0.3) 0%, transparent 60%);
+            }
+
+            50% {
+                background: radial-gradient(circle at 50% 60%, rgba(255, 51, 51, 0.5) 0%, transparent 70%);
+            }
+        }
+
+        /* --- HUD 通知系统 --- */
+        #hud-container {
+            position: fixed;
+            top: 80px;
+            right: 20px;
+            z-index: 9999;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            pointer-events: none;
+        }
+
+        .hud-notice {
+            width: 300px;
+            background: rgba(0, 10, 20, 0.9);
+            border: 1px solid var(--primary-cyan);
+            border-left: 4px solid var(--primary-cyan);
+            padding: 12px;
+            color: white;
+            box-shadow: 0 5px 20px rgba(0, 0, 0, 0.5);
+            backdrop-filter: blur(10px);
+            transform: translateX(120%);
+            transition: transform 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            pointer-events: all;
+        }
+
+        /* --- AI 深度解析弹窗 --- */
+        .analysis-modal {
+            position: fixed;
+            inset: 0;
+            background: rgba(2, 6, 23, 0.95);
+            z-index: 10000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            opacity: 0;
+            pointer-events: none;
+            transition: all 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+            backdrop-filter: blur(20px);
+        }
+
+        .analysis-modal.active {
+            opacity: 1;
+            pointer-events: all;
+        }
+
+        .analysis-content {
+            width: 90vw;
+            height: 85vh;
+            background: #0a141e;
+            border: 1px solid rgba(0, 242, 255, 0.3);
+            border-radius: 8px;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            box-shadow: 0 0 100px rgba(0, 0, 0, 0.8), 0 0 30px rgba(0, 242, 255, 0.1);
+            transform: scale(0.9) translateY(20px);
+            transition: all 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        .analysis-modal.active .analysis-content {
+            transform: scale(1) translateY(0);
+        }
+
+        .analysis-video-box {
+            position: relative;
+            background-image: url('assets/ai_diagnostic.png');
+            background-size: cover;
+            background-position: center;
+        }
+
+        .typing-text::after {
+            content: '|';
+            animation: blink 0.8s infinite;
+        }
+
+        @keyframes blink {
+
+            0%,
+            100% {
+                opacity: 1;
+            }
+
+            50% {
+                opacity: 0;
+            }
+        }
+
+        .hud-notice.warning {
+            border-left-color: var(--danger-red);
+        }
+
+        .hud-notice.success {
+            border-left-color: #00ff00;
+        }
+
+        .hud-title {
+            font-weight: bold;
+            font-size: 11px;
+            text-transform: uppercase;
+            color: var(--primary-cyan);
+            margin-bottom: 4px;
+        }
+
+        .hud-msg {
+            font-size: 10px;
+            color: rgba(255, 255, 255, 0.8);
+            line-height: 1.4;
+        }
+
+        /* --- AI 视觉模拟视频 --- */
+        .cctv-feed {
+            position: absolute;
+            inset: 0;
+            background-image: url('assets/cctv_feed.png');
+            background-size: cover;
+            background-position: center;
+            filter: grayscale(0.3) contrast(1.2) brightness(0.8) sepia(0.1);
+            animation: cctv-jitter 10s infinite;
+        }
+
+        .cctv-overlay {
+            position: absolute;
+            inset: 0;
+            background: repeating-linear-gradient(rgba(0, 0, 0, 0) 0, rgba(0, 0, 0, 0) 2px, rgba(0, 0, 0, 0.05) 3px, rgba(0, 0, 0, 0.05) 3px);
+            pointer-events: none;
+            z-index: 10;
+        }
+
+        @keyframes cctv-jitter {
+
+            0%,
+            100% {
+                transform: scale(1);
+            }
+
+            1%,
+            3% {
+                transform: scale(1.002) translate(1px, 1px);
+            }
+
+            2% {
+                transform: scale(1) translate(-1px, 0);
+            }
+
+            98% {
+                transform: scale(1.001) translate(0, 1px);
+            }
+        }
+
+        .rec-indicator {
+            position: absolute;
+            top: 10px;
+            right: 15px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            color: #ff3333;
+            font-size: 10px;
+            font-family: monospace;
+            z-index: 20;
+        }
+
+        .rec-dot {
+            width: 8px;
+            height: 8px;
+            background: #ff3333;
+            border-radius: 50%;
+            animation: blink 1s infinite;
+        }
+    </style>
+</head>
+
+<body class="flex flex-col">
+
+    <!-- HUD 提示容器 -->
+    <div id="hud-container"></div>
+
+    <!-- 5. 移动终端模拟器 -->
+    <div id="phone-app" class="phone-mockup">
+        <div class="phone-header">
+            <div class="phone-notch"></div>
+        </div>
+        <div class="phone-content bg-[url('https://www.transparenttextures.com/patterns/dark-matter.png')]">
+            <div class="flex justify-between items-center text-[8px] text-gray-500 mb-2">
+                <span>9:41</span>
+                <div class="flex gap-1">
+                    <i class="fas fa-signal"></i>
+                    <i class="fas fa-wifi"></i>
+                    <i class="fas fa-battery-full text-green-500"></i>
+                </div>
+            </div>
+
+            <div id="app-idle" class="flex-1 flex flex-col items-center justify-center text-center opacity-40">
+                <i class="fas fa-shield-alt text-3xl text-cyan-500 mb-2"></i>
+                <div class="text-[10px] text-cyan-100">外勤巡查终端</div>
+                <div class="text-[8px] text-gray-500 mt-1">Status: Waiting for dispatch...</div>
+            </div>
+
+            <div id="app-notif" class="hidden app-notification">
+                <div class="flex items-center gap-2 mb-2">
+                    <div class="p-1 px-2 bg-red-500 rounded-full text-[8px] text-white font-bold">URGENT</div>
+                    <span class="text-[10px] text-white font-bold">指挥系统指令</span>
+                </div>
+                <div class="text-[9px] text-gray-300 leading-tight">收到下河坝村洪水防御预案下发：A302-B1级响应。请立即组织受威胁群众转移。</div>
+                <button onclick="ackDispatch()"
+                    class="w-full mt-3 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white text-[10px] font-bold rounded shadow-lg transition-colors">确认收到</button>
+            </div>
+
+            <div id="app-responding" class="hidden flex-1 flex flex-col items-center justify-center text-center">
+                <div
+                    class="w-12 h-12 rounded-full border-2 border-green-500 flex items-center justify-center mb-2 animate-pulse">
+                    <i class="fas fa-check text-green-500 text-xl"></i>
+                </div>
+                <div class="text-[10px] text-green-400 font-bold">状态：执行中</div>
+                <div class="text-[8px] text-gray-500 mt-1">数据实时回传至指挥中心...</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 6. 信号动画容器 -->
+    <div id="signal-container"></div>
+
+    <!-- 7. AI 深度解析全屏弹窗 -->
+    <div id="ai-analysis-modal" class="analysis-modal">
+        <div class="analysis-content">
+            <!-- Header -->
+            <div class="h-14 border-b border-white/10 flex items-center justify-between px-6 bg-cyan-950/20">
+                <div class="flex items-center gap-4">
+                    <span class="text-cyan-400 font-bold tracking-widest flex items-center gap-2">
+                        <i class="fas fa-brain animate-pulse"></i> AI 深度研判中心
+                    </span>
+                    <div class="h-4 w-[1px] bg-white/10"></div>
+                    <span class="text-xs text-gray-400 flex items-center gap-2">
+                        <span class="w-1.5 h-1.5 rounded-full bg-green-500"></span> 模拟推理流: Active
+                    </span>
+                    <div class="h-4 w-[1px] bg-white/10 ml-2"></div>
+                    <!-- AI 人工复核模块 -->
+                    <div class="flex items-center gap-3 ml-2 border border-white/10 rounded-full px-3 py-1 bg-black/40">
+                        <span class="text-[10px] text-gray-400 uppercase tracking-tighter">AI + 人工复核:</span>
+                        <div class="flex gap-2" id="verification-toggle">
+                            <button onclick="setVerification('normal')" id="btn-normal"
+                                class="group flex items-center gap-1.5 px-2 py-0.5 rounded-full transition-all border border-transparent hover:bg-green-500/20 active:scale-95">
+                                <i
+                                    class="fas fa-check-circle text-gray-500 group-hover:text-green-400 transition-colors"></i>
+                                <span class="text-[10px] text-gray-500 group-hover:text-green-400">正常</span>
+                            </button>
+                            <button onclick="setVerification('error')" id="btn-error"
+                                class="group flex items-center gap-1.5 px-2 py-0.5 rounded-full transition-all border border-transparent hover:bg-red-500/20 active:scale-95">
+                                <i
+                                    class="fas fa-times-circle text-gray-500 group-hover:text-red-400 transition-colors"></i>
+                                <span class="text-[10px] text-gray-500 group-hover:text-red-400">错误</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                <button onclick="closeAnalysis()"
+                    class="w-8 h-8 flex items-center justify-center hover:bg-white/10 rounded-full transition-colors">
+                    <i class="fas fa-times text-gray-400"></i>
+                </button>
+            </div>
+
+            <!-- Main Content -->
+            <div class="flex-1 flex overflow-hidden">
+                <!-- Left: Video Feed -->
+                <div class="w-3/5 analysis-video-box h-full border-r border-white/10">
+                    <div
+                        class="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent pointer-events-none">
+                    </div>
+                    <div
+                        class="absolute top-4 left-4 p-2 bg-black/60 border border-cyan-500/30 text-[10px] font-mono rounded text-cyan-300">
+                        <div>SOURCE: CAM-03-BRIDGE (AI-ENHANCED)</div>
+                        <div>COORD: 30.291N / 104.232E</div>
+                    </div>
+                </div>
+
+                <!-- Right: Analysis Panel -->
+                <div class="w-2/5 flex flex-col p-6 overflow-y-auto bg-black/20 backdrop-blur-md">
+                    <div class="space-y-6">
+                        <!-- AI 深度解析 -->
+                        <div>
+                            <h4
+                                class="text-cyan-300 text-xs font-bold uppercase tracking-tighter mb-2 flex items-center gap-2">
+                                <i class="fas fa-microchip"></i> AI 深度解析 (Analysis)
+                            </h4>
+                            <div class="bg-black/40 border border-white/5 rounded p-3 font-mono text-[10px] text-gray-300 leading-relaxed min-h-[140px] relative overflow-hidden"
+                                id="analysis-reasoning">
+                                <!-- 动态注入 -->
+                                <div class="absolute bottom-2 right-2 opacity-20"><i class="fas fa-brain text-2xl"></i>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 分析结果：次生灾害 -->
+                        <div class="grid grid-cols-2 gap-4">
+                            <div class="bg-orange-900/10 border border-orange-500/20 p-3 rounded">
+                                <div class="flex justify-between items-center mb-1">
+                                    <span class="text-[10px] text-orange-500 uppercase">次生灾害: 泥石流</span>
+                                    <span class="text-[9px] text-orange-300/60 font-mono">CONF: 88%</span>
+                                </div>
+                                <div class="flex items-end gap-2">
+                                    <span class="text-xl font-mono text-orange-100 font-bold">64.2%</span>
+                                    <span class="text-[10px] text-orange-400 mb-1">概率发生</span>
+                                </div>
+                            </div>
+                            <div class="bg-red-900/10 border border-red-500/20 p-3 rounded">
+                                <div class="flex justify-between items-center mb-1">
+                                    <span class="text-[10px] text-red-500 uppercase">次生灾害: 山体滑坡</span>
+                                    <span class="text-[9px] text-red-300/60 font-mono">CONF: 92%</span>
+                                </div>
+                                <div class="flex items-end gap-2">
+                                    <span class="text-xl font-mono text-red-100 font-bold">78.5%</span>
+                                    <span class="text-[10px] text-red-400 mb-1">高度风险</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- AI 处置意见 -->
+                        <div class="border-t border-white/10 pt-4">
+                            <h4
+                                class="text-orange-400 text-xs font-bold uppercase tracking-tighter mb-3 flex items-center gap-2">
+                                <i class="fas fa-robot"></i> AI 处置意见 (AI Disposal)
+                            </h4>
+                            <div class="space-y-3">
+                                <div class="flex gap-3 bg-white/5 p-3 rounded border-l-2 border-orange-500">
+                                    <i class="fas fa-info-circle text-orange-400 mt-1"></i>
+                                    <div>
+                                        <p class="text-[11px] text-gray-200 font-bold">分洪指令</p>
+                                        <p class="text-[10px] text-gray-400 mt-1">检测到河道弯道处漂浮物堆积，建议立即在 T+1h 开启 2
+                                            号泄洪闸门，降低堤坝瞬时压力。</p>
+                                    </div>
+                                </div>
+                                <div class="flex gap-3 bg-white/5 p-3 rounded border-l-2 border-red-500">
+                                    <i class="fas fa-users text-red-400 mt-1"></i>
+                                    <div>
+                                        <p class="text-[11px] text-gray-200 font-bold">人员转移</p>
+                                        <p class="text-[10px] text-gray-400 mt-1">受灾模拟显示涉及柳树湾下游 1km 范围，需立即对低洼处 5
+                                            户居民执行强制转移。</p>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Footer -->
+            <div
+                class="h-10 border-t border-white/10 flex items-center justify-center px-6 bg-black/40 text-[9px] text-gray-500 font-mono">
+                DATA SOURCE: WATERSHED SIMULATION V3.0 | MODEL CONFIDENCE: 92.8% | CLOUD COMPUTE: CLUSTER-7
+            </div>
+        </div>
+    </div>
+
+    <!-- 背景特效 -->
+    <div class="cyber-grid-bg"></div>
+
+    <!-- 1. 顶部 Header -->
+    <header
+        class="relative z-50 h-16 flex items-center justify-between px-6 border-b border-cyan-500/30 bg-black/60 backdrop-blur-md">
+        <!-- Logo -->
+        <div class="flex items-center gap-3">
+            <div
+                class="w-10 h-10 rounded border border-cyan-400 flex items-center justify-center bg-cyan-900/30 animate-pulse">
+                <i class="fas fa-water text-cyan-400 text-xl"></i>
+            </div>
+            <div>
+                <h1 class="text-xl font-bold tracking-wider text-white">智慧水利·防汛决策指挥系统 <span
+                        class="text-xs text-cyan-400 font-normal border border-cyan-500 rounded px-1 ml-2">AI Agent
+                        v3.0</span></h1>
+                <div class="text-[10px] text-cyan-200/60 uppercase tracking-widest">Smart Watershed Flood Monitoring &
+                    Warning Intelligent Agent</div>
+            </div>
+        </div>
+
+        <!-- 关键指标 KPI -->
+        <div class="flex gap-10">
+            <div class="text-center">
+                <div class="text-[10px] text-gray-400">降雨峰值 (Rain Peak)</div>
+                <div class="text-xl font-mono text-cyan-300 font-bold">142.5 <span class="text-xs">mm</span></div>
+            </div>
+            <div class="text-center">
+                <div class="text-[10px] text-gray-400">系统健康度 (Health)</div>
+                <div class="text-xl font-mono text-green-400 font-bold">99.8 <span class="text-xs">%</span></div>
+            </div>
+            <div class="text-center relative">
+                <div class="text-[10px] text-gray-400">预警级别 (Level)</div>
+                <div class="text-xl font-bold text-orange-500 neon-warning animate-pulse">黄色 III 级</div>
+            </div>
+        </div>
+
+        <!-- 时间与用户 -->
+        <div class="flex items-center gap-4 text-sm">
+            <div class="text-right">
+                <div id="clock" class="font-mono text-cyan-100 font-bold text-lg">12:00:00</div>
+                <div class="text-[10px] text-cyan-500">2026-05-20 | 星期三</div>
+            </div>
+            <div
+                class="w-10 h-10 rounded-full bg-gradient-to-br from-cyan-600 to-blue-800 border border-cyan-400 flex items-center justify-center">
+                <i class="fas fa-user-astronaut"></i>
+            </div>
+        </div>
+    </header>
+
+    <!-- 主体内容 -->
+    <main class="flex-1 flex gap-4 p-4 relative z-10 overflow-hidden">
+        <!-- 2. 左侧面板：全感知监测矩阵 -->
+        <aside class="w-1/4 flex flex-col gap-4 z-20 transition-all duration-500" id="left-panel">
+
+            <!-- A. 设备态势与置信度 -->
+            <div class="glass-panel tech-corner flex-1 p-4 flex flex-col">
+                <div class="flex justify-between items-center mb-2 border-l-4 border-cyan-500 pl-2">
+                    <h3 class="font-bold text-cyan-100">AI 融合感知 (Sensor Fusion)</h3>
+                    <button onclick="showAICorrectionDetails()"
+                        class="text-[10px] bg-cyan-900/50 px-2 py-0.5 rounded text-cyan-300 border border-cyan-500/30 hover:bg-cyan-500 hover:text-white transition-colors">AI
+                        Corrected</button>
+                </div>
+
+                <!-- Chart 容器 -->
+                <div id="sensorChart" class="flex-1 w-full min-h-[200px]"></div>
+
+                <!-- 置信度条 -->
+                <div class="mt-2 bg-gray-800/50 p-3 rounded border border-gray-700">
+                    <div class="flex justify-between text-xs mb-1">
+                        <span class="text-gray-400">一体化集成感知 (雨量/风向/风速)</span>
+                        <span class="text-green-400 font-mono">置信度: 98.5%</span>
+                    </div>
+                    <div class="w-full bg-gray-700 h-1.5 rounded-full overflow-hidden">
+                        <div
+                            class="h-full bg-gradient-to-r from-cyan-500 to-green-400 w-[98.5%] shadow-[0_0_10px_#00ff00]">
+                        </div>
+                    </div>
+                    <div class="text-[10px] text-gray-500 mt-1">内置水力学模型+AI算法，自动补偿环境测流误差</div>
+                </div>
+            </div>
+
+            <!-- B. 设备列表 -->
+            <div class="glass-panel tech-corner h-1/3 p-4 overflow-hidden flex flex-col">
+                <h3 class="font-bold text-cyan-100 mb-3 border-l-4 border-cyan-500 pl-2">关键监测站 (Stations)</h3>
+                <div class="flex-1 overflow-y-auto space-y-2 pr-1">
+                    <!-- Item 1 -->
+                    <div onclick="showStationDetails('青龙峡', 'Online')"
+                        class="flex items-center justify-between p-2 bg-white/5 rounded hover:bg-white/10 cursor-pointer border-l-2 border-transparent hover:border-cyan-400 transition-all">
+                        <div class="flex flex-col">
+                            <span class="text-xs font-bold text-white">#001 青龙峡</span>
+                            <span class="text-[10px] text-gray-400">雨量一体站</span>
+                        </div>
+                        <div class="text-right">
+                            <div class="text-sm font-mono text-cyan-300">2.42 m</div>
+                            <div class="text-[10px] text-green-400">Online <span
+                                    class="status-dot active w-1.5 h-1.5"></span></div>
+                        </div>
+                    </div>
+                    <!-- Item 2 -->
+                    <div onclick="showStationDetails('磨石沟', 'Online')"
+                        class="flex items-center justify-between p-2 bg-white/5 rounded hover:bg-white/10 cursor-pointer border-l-2 border-transparent hover:border-cyan-400 transition-all">
+                        <div class="flex flex-col">
+                            <span class="text-xs font-bold text-white">#002 磨石沟</span>
+                            <span class="text-[10px] text-gray-400">水位视频站</span>
+                        </div>
+                        <div class="text-right">
+                            <div class="text-sm font-mono text-cyan-300">1.85 m</div>
+                            <div class="text-[10px] text-green-400">Online <span
+                                    class="status-dot active w-1.5 h-1.5"></span></div>
+                        </div>
+                    </div>
+                    <!-- Item 3 Warning -->
+                    <div onclick="showStationDetails('柳树湾', 'Alert')"
+                        class="flex items-center justify-between p-2 bg-orange-900/20 rounded hover:bg-orange-900/30 cursor-pointer border-l-2 border-orange-500 transition-all">
+                        <div class="flex flex-col">
+                            <span class="text-xs font-bold text-orange-200">#003 柳树湾</span>
+                            <span class="text-[10px] text-orange-400/70">多要素监测站</span>
+                        </div>
+                        <div class="text-right">
+                            <div class="text-sm font-mono text-orange-500 font-bold animate-pulse">3.10 m</div>
+                            <div class="text-[10px] text-orange-400">Alert <span
+                                    class="status-dot warning w-1.5 h-1.5"></span></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </aside>
+
+        <!-- 3. 中间：3D 数字孪生视窗 -->
+        <section class="flex-1 relative flex flex-col z-10">
+            <!-- 地图/3D 容器 (模拟) -->
+            <div id="map-container"
+                class="absolute inset-0 border border-cyan-500/20 bg-gradient-to-b from-black/20 to-cyan-900/10 backdrop-blur-sm rounded-lg overflow-hidden group shadow-[inset_0_0_50px_rgba(0,0,0,0.8)]">
+
+                <!-- 实际河流场景 (3D 剖面) -->
+                <div class="river-bg"></div>
+                <div class="river-flood-bg"></div>
+
+                <!-- 受灾范围图层 -->
+                <div id="flood-range" class="flood-range-overlay"></div>
+
+                <!-- 交互式传感器标记 -->
+                <div class="sensor-marker" style="top: 35%; left: 20%;">
+                    <div class="dot"></div>
+                    <div class="label">雨量计 Station #001</div>
+                </div>
+                <div class="sensor-marker" style="top: 55%; left: 45%;">
+                    <div class="dot" style="background: #00ff00; box-shadow: 0 0 15px #00ff00;"></div>
+                    <div class="label">液位传感器 Station #002</div>
+                </div>
+                <div class="sensor-marker" style="top: 40%; left: 75%;">
+                    <div class="dot" style="background: #ff8c00; box-shadow: 0 0 15px #ff8c00;"></div>
+                    <div class="label">流速仪 Station #003</div>
+                </div>
+
+                <!-- 装饰性 UI 元素 -->
+                <div
+                    class="absolute top-4 left-4 p-2 bg-black/60 border border-cyan-500/30 text-[10px] font-mono rounded text-cyan-300">
+                    <div>LAT: 30.2918 N</div>
+                    <div>LNG: 104.232 E</div>
+                    <div>CAM: DRONE-VIEW-01</div>
+                </div>
+
+                <!-- 叠加科技网格 (增强层次感) -->
+                <div class="absolute inset-0 flex items-center justify-center opacity-20 pointer-events-none">
+                    <div
+                        class="w-[150%] h-[150%] border border-cyan-500/20 rounded-full animate-[spin_60s_linear_infinite] border-dashed">
+                    </div>
+                </div>
+
+                <!-- 中心大标题 -->
+                <div
+                    class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none transform transition-transform group-hover:scale-105 duration-700">
+                    <div
+                        class="text-6xl font-black text-transparent bg-clip-text bg-gradient-to-b from-cyan-300 to-transparent opacity-30 tracking-tighter">
+                        DIGITAL TWIN</div>
+                    <div class="text-sm text-cyan-500/40 mt-2 tracking-[1em]">WATERSHED SIMULATION</div>
+                </div>
+
+                <!-- 交互按钮：启动演进 -->
+                <div class="absolute bottom-10 left-1/2 -translate-x-1/2 z-50 text-center">
+                    <button onclick="startSimulation()"
+                        class="group relative px-8 py-3 bg-cyan-950/80 overflow-hidden rounded-full border border-cyan-400 transition-all hover:scale-105 hover:shadow-[0_0_30px_rgba(0,242,255,0.4)]">
+                        <div
+                            class="absolute inset-0 w-full h-full bg-gradient-to-r from-transparent via-cyan-400/20 to-transparent -translate-x-full group-hover:animate-[shimmer_1s_infinite]">
+                        </div>
+                        <span class="relative flex items-center gap-2 font-bold text-cyan-100">
+                            <i class="fas fa-brain text-xs"></i> 启动 AI 应急大模型演进
+                        </span>
+                    </button>
+                    <div class="text-[10px] text-cyan-500/70 mt-2">触发算法群并行计算 · 小流域滚动预报</div>
+                </div>
+
+                <!-- 模拟进度条 -->
+                <div id="sim-progress"
+                    class="hidden absolute bottom-24 left-10 right-10 bg-black/80 p-4 rounded border border-cyan-500/30 backdrop-blur-md">
+                    <div class="flex justify-between text-xs text-cyan-300 mb-2">
+                        <span>当前模拟时间：<span id="sim-time">T+0h</span></span>
+                        <span>演进状态：<span class="text-orange-400 animate-pulse">Calculating...</span></span>
+                    </div>
+                    <div class="w-full bg-gray-800 h-2 rounded-full overflow-hidden">
+                        <div id="sim-bar"
+                            class="h-full bg-gradient-to-r from-cyan-500 via-blue-500 to-purple-500 w-0 transition-all duration-[3000ms] ease-out">
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </section>
+
+        <!-- 4. 右侧面板：AI 决策引擎 -->
+        <aside class="w-1/4 flex flex-col gap-4 z-20">
+
+            <!-- A. AI 视觉监测窗口 -->
+            <div class="glass-panel tech-corner h-1/2 p-4 flex flex-col">
+                <div class="flex justify-between items-center mb-2 border-l-4 border-orange-500 pl-2">
+                    <h3 class="font-bold text-orange-100">AI 视觉监测 (AI Vision)</h3>
+                    <div class="flex items-center gap-1">
+                        <span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>
+                        <span class="text-[10px] text-red-400">LIVE</span>
+                    </div>
+                </div>
+
+                <div class="flex-1 relative bg-black rounded overflow-hidden border border-white/10 group">
+                    <!-- 模拟监控画面 -->
+                    <div class="cctv-feed"></div>
+                    <div class="cctv-overlay"></div>
+
+                    <!-- REC 标识 -->
+                    <div class="rec-indicator">
+                        <div class="rec-dot"></div>
+                        <span>REC [CAM-03 BRIDGE]</span>
+                    </div>
+
+                    <!-- 叠加识别框 SVG -->
+                    <svg class="absolute inset-0 w-full h-full pointer-events-none z-20">
+                        <!-- 水位标尺框 -->
+                        <g>
+                            <rect x="30%" y="40%" width="12%" height="30%" fill="none" stroke="#00f2ff" stroke-width="2"
+                                stroke-dasharray="5,5">
+                                <animate attributeName="stroke-dashoffset" from="100" to="0" dur="2s"
+                                    repeatCount="indefinite" />
+                                <animateTransform attributeName="transform" type="translate" values="0,0; 0,5; 0,0"
+                                    dur="4s" repeatCount="indefinite" />
+                            </rect>
+                            <text x="30%" y="38%" fill="#00f2ff" font-size="10" font-family="monospace">
+                                <tspan x="30%" dy="0">水位标尺: 3.52m</tspan>
+                                <animateTransform attributeName="transform" type="translate" values="0,0; 0,5; 0,0"
+                                    dur="4s" repeatCount="indefinite" />
+                            </text>
+                        </g>
+
+                        <!-- 活动识别物体 -->
+                        <g>
+                            <rect x="55%" y="60%" width="18%" height="12%" fill="none" stroke="#ff3333"
+                                stroke-width="2">
+                                <animate attributeName="opacity" values="0.4;1;0.4" dur="1s" repeatCount="indefinite" />
+                                <animate attributeName="x" values="55%; 58%; 55%" dur="6s" repeatCount="indefinite" />
+                            </rect>
+                            <text x="55%" y="58%" fill="#ff3333" font-size="10" font-weight="bold">
+                                警告: 非法侵占标识物
+                                <animate attributeName="x" values="55%; 58%; 55%" dur="6s" repeatCount="indefinite" />
+                            </text>
+                        </g>
+                    </svg>
+
+                    <div
+                        class="absolute bottom-0 w-full bg-black/70 p-2 backdrop-blur-sm transform translate-y-full group-hover:translate-y-0 transition-transform">
+                        <div class="text-[10px] text-gray-300">位置：柳树湾桥下下游 50m</div>
+                        <div class="text-[10px] text-red-400">风险：可能形成堰塞湖 (概率 72%)</div>
+                    </div>
+                </div>
+
+                <!-- 识别日志 -->
+                <div
+                    class="mt-2 h-20 overflow-hidden text-[10px] font-mono text-gray-400 border-t border-gray-700/50 pt-2">
+                    <div class="text-cyan-500">[10:28:01] <i class="fas fa-microchip"></i> 多模态数据融合：视频+雨量+水位</div>
+                    <div class="text-red-400">[10:28:05] <i class="fas fa-exclamation-triangle"></i> 识别到河道非法侵占/漂浮物</div>
+                    <div class="text-gray-500">[10:28:06] AI 视觉深度解析中... 模型置信度 89.2%</div>
+                </div>
+            </div>
+
+            <!-- B. 精准预警推演 -->
+            <div class="glass-panel tech-corner flex-1 p-4 overflow-hidden flex flex-col">
+                <h3 class="font-bold text-cyan-100 mb-3 border-l-4 border-danger-red pl-2">风险预警 (Risk Alert)</h3>
+
+                <div class="flex-1 space-y-3">
+                    <div
+                        class="bg-red-900/10 border border-red-500/30 p-3 rounded hover:bg-red-900/20 transition-colors">
+                        <div class="flex items-start gap-3">
+                            <div
+                                class="w-8 h-8 rounded bg-red-500/20 text-red-500 flex items-center justify-center font-bold text-xs border border-red-500/50">
+                                !
+                            </div>
+                            <div class="flex-1">
+                                <div class="flex justify-between items-center">
+                                    <span class="text-xs font-bold text-white">受灾预测：下河坝村 3 组</span>
+                                    <span class="text-[10px] bg-red-600 text-white px-1 rounded">精细到户</span>
+                                </div>
+                                <div class="text-[10px] text-gray-400 mt-1">
+                                    影响对象：5 户 18 人 | 自动匹配预案：<span class="text-cyan-400">B1级响应</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="mt-2 grid grid-cols-2 gap-2">
+                            <button onclick="triggerDeepAnalysis()"
+                                class="py-1 text-[10px] border border-red-500/50 text-red-400 rounded hover:bg-red-500 hover:text-white transition-colors">
+                                <i class="fas fa-search-plus"></i> 深度解析
+                            </button>
+                            <button onclick="triggerCommandDispatch()"
+                                class="py-1 text-[10px] border border-cyan-500/50 text-cyan-400 rounded hover:bg-cyan-500 hover:text-white transition-colors flex items-center justify-center gap-1">
+                                <i class="fas fa-headset"></i> 指挥调度
+                                <span
+                                    class="bg-cyan-500/20 text-[8px] px-1 rounded border border-cyan-400/30">AI专家</span>
+                            </button>
+                            <button onclick="activateEmergencyPlan()"
+                                class="col-span-2 py-1.5 text-[10px] bg-red-600 text-white rounded hover:bg-red-500 transition-colors shadow-lg shadow-red-900/50 font-bold">一键启动预案</button>
+                        </div>
+                    </div>
+
+                    <div class="bg-blue-900/10 border border-blue-500/30 p-3 rounded">
+                        <div class="flex justify-between items-center mb-1">
+                            <span class="text-xs font-bold text-white">河道与桥梁</span>
+                            <span class="text-[10px] text-blue-400">监测中</span>
+                        </div>
+                        <div class="text-[10px] text-gray-400">
+                            当前流速: 3.5 m/s <br>
+                            距警戒水位: -0.5m
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </aside>
+    </main>
+
+    <script>
+        // --- 全局 HUD 系统 ---
+        function showNotice(title, msg, type = 'info') {
+            const container = document.getElementById('hud-container');
+            const notice = document.createElement('div');
+            notice.className = `hud-notice ${type}`;
+            notice.innerHTML = `<div class="hud-title">${title}</div><div class="hud-msg">${msg}</div>`;
+            container.appendChild(notice);
+            setTimeout(() => notice.classList.add('active'), 100);
+            setTimeout(() => {
+                notice.classList.remove('active');
+                setTimeout(() => notice.remove(), 400);
+            }, 6000);
+        }
+
+        // 1. 动态时间逻辑
+        function updateTime() {
+            const now = new Date();
+            document.getElementById('clock').innerText = now.toLocaleTimeString('en-GB');
+            requestAnimationFrame(updateTime);
+        }
+        updateTime();
+
+        // 2. ECharts 初始化 (左侧图表)
+        function initChart() {
+            const chartDom = document.getElementById('sensorChart');
+            const myChart = echarts.init(chartDom);
+
+            const timeData = ['10:00', '10:05', '10:10', '10:15', '10:20', '10:25', '10:30'];
+            const rawData = [1.2, 1.3, 1.2, 1.8, 1.9, 2.5, 2.7];
+            const aiData = [1.2, 1.3, 1.25, 1.6, 1.7, 2.2, 2.4];
+
+            const option = {
+                backgroundColor: 'transparent',
+                tooltip: {
+                    trigger: 'axis',
+                    axisPointer: { type: 'line' },
+                    backgroundColor: 'rgba(0,0,0,0.8)',
+                    borderColor: '#00f2ff',
+                    textStyle: { color: '#fff' }
+                },
+                grid: { top: 30, left: 0, right: 10, bottom: 20, containLabel: true },
+                legend: {
+                    data: ['原始数据', 'AI修正数据'],
+                    textStyle: { color: '#aaa', fontSize: 10 },
+                    top: 0, right: 0, itemWidth: 8, itemHeight: 8
+                },
+                xAxis: {
+                    type: 'category',
+                    boundaryGap: false,
+                    data: timeData,
+                    axisLine: { show: false },
+                    axisTick: { show: false },
+                    axisLabel: { color: '#666', fontSize: 10 }
+                },
+                yAxis: {
+                    type: 'value',
+                    splitLine: { lineStyle: { color: 'rgba(255,255,255,0.05)' } },
+                    axisLabel: { color: '#666', fontSize: 10 }
+                },
+                series: [
+                    {
+                        name: '原始数据',
+                        type: 'line',
+                        data: rawData,
+                        showSymbol: false,
+                        lineStyle: { width: 1, type: 'dashed', color: '#666' }
+                    },
+                    {
+                        name: 'AI修正数据',
+                        type: 'line',
+                        data: aiData,
+                        smooth: true,
+                        showSymbol: false,
+                        lineStyle: { width: 3, color: '#00f2ff', shadowColor: 'rgba(0,242,255,0.5)', shadowBlur: 10 },
+                        areaStyle: {
+                            color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                                { offset: 0, color: 'rgba(0, 242, 255, 0.3)' },
+                                { offset: 1, color: 'rgba(0, 242, 255, 0)' }
+                            ])
+                        }
+                    }
+                ]
+            };
+            myChart.setOption(option);
+            window.addEventListener('resize', () => myChart.resize());
+        }
+        setTimeout(initChart, 100);
+
+        // 3. 模拟演进交互逻辑
+        function startSimulation() {
+            const btn = document.querySelector('button[onclick="startSimulation()"]');
+            const progressContainer = document.getElementById('sim-progress');
+            const progressBar = document.getElementById('sim-bar');
+
+            if (btn.classList.contains('cursor-not-allowed')) return;
+
+            showNotice('系统指令', 'AI 应急大模型已触发，正在调用算法群进行并行计算...', 'info');
+
+            btn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> 计算中...';
+            btn.classList.add('opacity-50', 'cursor-not-allowed');
+            progressContainer.classList.remove('hidden');
+
+            // 触发受灾范围显示
+            document.getElementById('flood-range').classList.add('active');
+
+            // 触发洪水漫延背景切换
+            const floodBg = document.querySelector('.river-flood-bg');
+            setTimeout(() => {
+                progressBar.style.width = '100%';
+                floodBg.style.opacity = '1';
+                // 动态更新遮罩范围
+                floodBg.style.webkitMaskImage = 'radial-gradient(circle at 50% 60%, black 100%, transparent 100%)';
+                floodBg.style.maskImage = 'radial-gradient(circle at 50% 60%, black 100%, transparent 100%)';
+            }, 100);
+
+            setTimeout(() => {
+                btn.innerHTML = '<i class="fas fa-check"></i> 演进完成';
+                document.getElementById('sim-time').innerText = "T+3h (Done)";
+                showNotice('演进模拟完成', '河道落差导致下游水位由于惯性上涨。涉及下河坝村全部 5 户居民。', 'warning');
+            }, 3100);
+        }
+
+        // --- 业务按钮交互函数 ---
+
+        function showAICorrectionDetails() {
+            showNotice('AI 矫正模型详情', '检测到环境扰动。AI 已过通过水力学模型补偿误差 0.42m，置信度 98.5%。', 'success');
+        }
+
+        function showStationDetails(name, status) {
+            showNotice(`${name} 实时状态`, `设备运行正常 (Online)。当前水位: 2.15m，自愈算法已通过验证。`, status === 'Alert' ? 'warning' : 'info');
+        }
+
+        function triggerDeepAnalysis() {
+            showNotice('AI 深度解析', '正在调取视频 AI 研判模块与专家系统模型...', 'info');
+
+            const modal = document.getElementById('ai-analysis-modal');
+            const reasoningBox = document.getElementById('analysis-reasoning');
+            modal.classList.add('active');
+
+            // 重置复核状态
+            resetVerification();
+
+            // 模拟深度解析文本生成
+            reasoningBox.innerHTML = '<span class="typing-text"></span>';
+            const deepText = "深度解析：基于AI应急大模型的深度解析能力，自动触发算法群并行计算，模拟山洪演进过程，实现小流域山洪滚动预报与预警，解决了“降了多少雨、能来多大水”的核心问题。深度分析各河流的水流方向、流速和深度，结合危险区、居民点、基础设施等山洪防御要素信息，清晰直观地反映出小流域的受灾全过程，实现精细到户的受灾区域提前识别。";
+
+            let charIndex = 0;
+            const typingSpeed = 20;
+
+            function typeReasoning() {
+                if (charIndex < deepText.length) {
+                    reasoningBox.firstChild.innerText = deepText.substring(0, charIndex + 1);
+                    charIndex++;
+                    setTimeout(typeReasoning, typingSpeed);
+                }
+            }
+            setTimeout(typeReasoning, 500);
+        }
+
+        function triggerCommandDispatch() {
+            showNotice('AI 辅助指挥', '正在启动 AI 专家调度系统，调取周边防汛物资、队伍、避险路径信息...', 'info');
+
+            // 模拟 AI 专家决策反馈
+            setTimeout(() => {
+                showNotice('AI 专家建议', '【决策路径】建议将柳树湾应急分队 2 人调往 3 组协助转移。', 'success');
+            }, 1500);
+
+            setTimeout(() => {
+                showNotice('资源监测', '下游 2km 处砂石储备站已进入警戒状态，可随时调用。', 'info');
+            }, 3000);
+        }
+
+        function setVerification(type) {
+            const btnNormal = document.getElementById('btn-normal');
+            const btnError = document.getElementById('btn-error');
+            const iconNormal = btnNormal.querySelector('i');
+            const iconError = btnError.querySelector('i');
+            const textNormal = btnNormal.querySelector('span');
+            const textError = btnError.querySelector('span');
+
+            resetVerification();
+
+            if (type === 'normal') {
+                btnNormal.classList.add('bg-green-500/20', 'border-green-500/40');
+                iconNormal.className = 'fas fa-check-circle text-green-400';
+                textNormal.className = 'text-[10px] text-green-400 font-bold';
+                showNotice('人工复核', '人工确认为：数据正常，AI 研判符合实况。', 'success');
+            } else {
+                btnError.classList.add('bg-red-500/20', 'border-red-500/40');
+                iconError.className = 'fas fa-times-circle text-red-400';
+                textError.className = 'text-[10px] text-red-400 font-bold';
+                showNotice('人工复核', '人工确认为：数据有误，系统将调整权重并重新检索。', 'warning');
+            }
+        }
+
+        function resetVerification() {
+            const btnNormal = document.getElementById('btn-normal');
+            const btnError = document.getElementById('btn-error');
+            if (btnNormal && btnError) {
+                btnNormal.classList.remove('bg-green-500/20', 'border-green-500/40');
+                btnError.classList.remove('bg-red-500/20', 'border-red-500/40');
+                btnNormal.querySelector('i').className = 'fas fa-check-circle text-gray-500';
+                btnError.querySelector('i').className = 'fas fa-times-circle text-gray-500';
+                btnNormal.querySelector('span').className = 'text-[10px] text-gray-500';
+                btnError.querySelector('span').className = 'text-[10px] text-gray-500';
+            }
+        }
+
+        function closeAnalysis() {
+            document.getElementById('ai-analysis-modal').classList.remove('active');
+        }
+
+        function activateEmergencyPlan() {
+            showNotice('应急响应启动', '【指挥令】正在匹配洪水防御预案 [A302-B1]。开始下发指令。', 'success');
+
+            const phone = document.getElementById('phone-app');
+            phone.classList.add('active');
+
+            const startBtn = event.currentTarget.getBoundingClientRect();
+            const phonePos = phone.getBoundingClientRect();
+
+            const signal = document.createElement('div');
+            signal.className = 'signal-wave';
+            signal.style.setProperty('--start-x', startBtn.left + 'px');
+            signal.style.setProperty('--start-y', startBtn.top + 'px');
+            signal.style.setProperty('--end-x', phonePos.left + 50 + 'px');
+            signal.style.setProperty('--end-y', phonePos.top + 100 + 'px');
+            signal.style.animation = 'signalTravel 1.2s ease-in-out forwards';
+            document.getElementById('signal-container').appendChild(signal);
+
+            setTimeout(() => {
+                document.getElementById('app-idle').classList.add('hidden');
+                document.getElementById('app-notif').classList.remove('hidden');
+                signal.remove();
+            }, 1200);
+        }
+
+        function ackDispatch() {
+            document.getElementById('app-notif').classList.add('hidden');
+            document.getElementById('app-responding').classList.remove('hidden');
+            showNotice('移动端反馈', '下河坝村责任人：确认收到！已出发执行预案。', 'success');
+
+            const alertCards = document.querySelectorAll('.bg-red-900\\/10');
+            if (alertCards.length > 0) {
+                const alertCard = alertCards[0];
+                alertCard.classList.remove('bg-red-900/10', 'border-red-500/30');
+                alertCard.classList.add('bg-green-900/10', 'border-green-500/30');
+                const badge = alertCard.querySelector('.bg-red-600');
+                if (badge) {
+                    badge.className = 'text-[10px] bg-green-600 text-white px-1 rounded';
+                    badge.innerText = '响应中';
+                }
+            }
+        }
+    </script>
+</body>
+
+</html>
